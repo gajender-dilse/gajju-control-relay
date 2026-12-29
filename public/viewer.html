@@ -35,7 +35,7 @@
 <h1 id="title">🎮 Gajju Control</h1>
 
 <div id="waiting">
-  <p>Android phone mein Gajju Control app kholo,<br>screen yahan apne aap aa jayegi</p>
+  <p id="waitingText">Android phone mein Gajju Control app kholo,<br>screen yahan apne aap aa jayegi</p>
 </div>
 
 <div id="wrap">
@@ -54,6 +54,9 @@
 
 <script>
 var TOKEN = "", SEQ = 0, running = false, gotFrame = false, joining = false;
+/* Android par hi link khule to screen-ke-andar-screen (mirror loop) banta hai.
+   Isliye Android par connect hi mat karo, sirf message + download button dikhao. */
+var IS_ANDROID = /Android/i.test(navigator.userAgent || "");
 function showWaiting() {
   // Ek baar screen aa gayi to waiting message kabhi wapas nahi —
   // reconnect chup-chaap hota hai, aakhri frame dikhta rehta hai.
@@ -78,7 +81,7 @@ function fullScreen() {
   } catch (e) { /* iPhone Safari mein asli full screen nahi hota, screen waise hi poori badi hai */ }
 }
 function connect() {
-  if (joining) return;
+  if (IS_ANDROID || joining) return;
   joining = true;
   fetch('/api/viewer/join', { method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({}) })
@@ -93,7 +96,16 @@ function connect() {
   })
   .catch(function(){ joining = false; showWaiting(); setTimeout(connect, 3000); });
 }
-connect();
+if (IS_ANDROID) {
+  document.getElementById('waitingText').innerHTML =
+    'Ye link iPhone par kholo.<br>Android par sirf Gajju Control app ON rakho.';
+  document.getElementById('wrap').style.display = 'none';
+  document.getElementById('waiting').style.display = 'flex';
+  document.getElementById('title').style.display = '';
+  document.getElementById('download').style.display = '';
+} else {
+  connect();
+}
 function pollFrame() {
   if (!running) return;
   fetch('/api/viewer/frame?token=' + TOKEN + '&since=' + SEQ)
@@ -130,24 +142,6 @@ function pollFrame() {
 }
 function cmd(data) {
   if (!TOKEN) return;
-  data.token = TOKEN;
-  fetch('/api/viewer/cmd', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify(data) }).catch(function(){});
-}
-function key(k) { cmd({ type:'key', action:k }); }
-
-var img = document.getElementById('screen');
-        var old = img.src;
-        img.src = URL.createObjectURL(b);
-        if (old && old.indexOf('blob:') === 0) setTimeout(function(){ URL.revokeObjectURL(old); }, 500);
-      });
-    }
-    return r.json().then(function(j){ SEQ = j.seq || SEQ; });
-  })
-  .then(function(){ if (running) setTimeout(pollFrame, 30); })
-  .catch(function(){ if (running) setTimeout(pollFrame, 1500); });
-}
-function cmd(data) {
   data.token = TOKEN;
   fetch('/api/viewer/cmd', { method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify(data) }).catch(function(){});
