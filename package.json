@@ -1,0 +1,1 @@
+{"description":"Gajju Control internet relay — Android screen frames iPhone viewer tak, touch commands wapas. Zero dependencies.","engines":{"node":">=18"},"main":"server.js","name":"gajju-control-relay","private":true,"scripts":{"start":"node server.js","test":"node test/roundtrip.js"},"version":"1.0.0"}
