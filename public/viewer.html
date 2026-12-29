@@ -24,10 +24,7 @@
 <body>
 <div id="codeBox">
   <h2>🎮 Gajju Control</h2>
-  <p>Android phone ki app par dikh raha <b>6-digit code</b> daalo</p>
-  <input id="code" type="tel" inputmode="numeric" maxlength="6" placeholder="••••••">
-  <br><button onclick="connect()">Connect karo</button>
-  <p id="err" style="color:#f88"></p>
+  <p id="err">Android par app ON karo, screen apne aap aa jayegi…</p>
   <p>Server so raha ho to pehli baar khulne mein 1 minute tak lag sakta hai.</p>
 </div>
 <div id="wrap">
@@ -42,27 +39,32 @@
 <script>
 var TOKEN = "", SEQ = 0, running = false;
 function connect() {
-  var code = document.getElementById('code').value.trim();
-  if (code.length !== 6) { document.getElementById('err').textContent = "6 digit ka code daalo"; return; }
-  document.getElementById('err').textContent = "Connect ho raha hai…";
   fetch('/api/viewer/join', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ code: code }) })
+    body: JSON.stringify({}) })
   .then(function(r){ return r.json().then(function(j){ return { ok:r.ok, j:j }; }); })
   .then(function(x){
-    if (!x.ok) { document.getElementById('err').textContent = x.j.error || "Connect nahi hua"; return; }
+    if (!x.ok) {
+      document.getElementById('err').textContent = x.j.error || "Android par app ON karo, screen apne aap aa jayegi";
+      setTimeout(connect, 3000);
+      return;
+    }
     TOKEN = x.j.viewerToken; SEQ = 0;
     document.getElementById('codeBox').style.display = 'none';
     document.getElementById('wrap').style.display = 'block';
     running = true;
     pollFrame();
   })
-  .catch(function(){ document.getElementById('err').textContent = "Server se connect nahi ho raha. Thodi der ruk kar phir try karo (server jaag raha hoga)."; });
+  .catch(function(){
+    document.getElementById('err').textContent = "Server jaag raha hai… thodi der mein screen apne aap aa jayegi";
+    setTimeout(connect, 3000);
+  });
 }
+connect();
 function pollFrame() {
   if (!running) return;
   fetch('/api/viewer/frame?token=' + TOKEN + '&since=' + SEQ)
   .then(function(r){
-    if (r.status === 403) { stopWith("Session khatam ho gaya — page refresh karke code dobara daalo"); return null; }
+    if (r.status === 403) { running = false; document.getElementById('wrap').style.display = 'none'; document.getElementById('codeBox').style.display = 'block'; document.getElementById('err').textContent = "Android par app ON karo, screen apne aap aa jayegi"; setTimeout(connect, 2000); return null; }
     var seq = parseInt(r.headers.get('X-Frame-Seq') || '0', 10);
     var type = r.headers.get('Content-Type') || '';
     if (type.indexOf('image') === 0) {
