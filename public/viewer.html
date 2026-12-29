@@ -3,32 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Gajju Control — Internet</title>
+<title>Gajju Control</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  body { margin:0; font-family:-apple-system, Arial, sans-serif; background:#111; color:#fff; }
-  #codeBox { padding:24px; text-align:center; }
-  #codeBox h2 { margin:8px 0 4px; }
-  #codeBox p { color:#bbb; font-size:14px; }
-  #code { font-size:30px; text-align:center; letter-spacing:8px; width:220px; padding:10px;
-         border-radius:12px; border:2px solid #444; background:#222; color:#fff; }
-  button { font-size:17px; padding:12px 22px; border-radius:12px; border:0;
-           background:#1a9e54; color:#fff; margin-top:14px; }
-  #wrap { display:none; }
-  #screen { width:100%; display:block; touch-action:none; background:#000; min-height:200px; }
-  #bar { display:flex; gap:8px; padding:10px; background:#1c1c1c; position:sticky; bottom:0; }
-  #bar button { flex:1; margin:0; background:#333; padding:14px 0; font-size:16px; }
-  #status { text-align:center; color:#9c9; font-size:13px; padding:6px; }
+  body { margin:0; font-family:-apple-system, Arial, sans-serif; background:#111; color:#fff;
+         min-height:100vh; display:flex; flex-direction:column; }
+  h1 { margin:0; padding:22px 16px 14px; text-align:center; font-size:38px; }
+  #waiting { flex:1; display:flex; align-items:center; justify-content:center;
+             padding:24px; text-align:center; }
+  #waiting p { margin:0; font-size:28px; line-height:1.45; font-weight:600; }
+  #download { display:block; margin:16px; padding:22px; text-align:center;
+              font-size:24px; font-weight:700; color:#fff; text-decoration:none;
+              background:#1a9e54; border-radius:18px; }
+  #wrap { display:none; flex:1; flex-direction:column; }
+  #screen { width:100%; display:block; touch-action:none; background:#000; flex:1;
+            object-fit:contain; min-height:0; }
+  #bar { display:flex; gap:10px; padding:12px; background:#1c1c1c; }
+  #bar button { flex:1; margin:0; padding:18px 0; font-size:20px; font-weight:700;
+                border:0; border-radius:14px; background:#333; color:#fff; }
 </style>
 </head>
 <body>
-<div id="codeBox">
-  <h2>🎮 Gajju Control</h2>
-  <p id="err">Android par app ON karo, screen apne aap aa jayegi…</p>
-  <p>Server so raha ho to pehli baar khulne mein 1 minute tak lag sakta hai.</p>
+<h1>🎮 Gajju Control</h1>
+
+<div id="waiting">
+  <p>Android phone mein Gajju Control app kholo,<br>screen yahan apne aap aa jayegi</p>
 </div>
+
 <div id="wrap">
-  <div id="status">Connect ho raha hai…</div>
   <img id="screen" alt="Android screen">
   <div id="bar">
     <button onclick="key('back')">◀ Back</button>
@@ -36,35 +38,39 @@
     <button onclick="key('recents')">■ Recent</button>
   </div>
 </div>
+
+<a id="download" href="/download">📱 Android app download karo</a>
+
 <script>
 var TOKEN = "", SEQ = 0, running = false;
+function showWaiting() {
+  running = false;
+  document.getElementById('wrap').style.display = 'none';
+  document.getElementById('waiting').style.display = 'flex';
+}
+function showScreen() {
+  document.getElementById('waiting').style.display = 'none';
+  document.getElementById('wrap').style.display = 'flex';
+}
 function connect() {
   fetch('/api/viewer/join', { method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({}) })
   .then(function(r){ return r.json().then(function(j){ return { ok:r.ok, j:j }; }); })
   .then(function(x){
-    if (!x.ok) {
-      document.getElementById('err').textContent = x.j.error || "Android par app ON karo, screen apne aap aa jayegi";
-      setTimeout(connect, 3000);
-      return;
-    }
+    if (!x.ok) { showWaiting(); setTimeout(connect, 3000); return; }
     TOKEN = x.j.viewerToken; SEQ = 0;
-    document.getElementById('codeBox').style.display = 'none';
-    document.getElementById('wrap').style.display = 'block';
+    showScreen();
     running = true;
     pollFrame();
   })
-  .catch(function(){
-    document.getElementById('err').textContent = "Server jaag raha hai… thodi der mein screen apne aap aa jayegi";
-    setTimeout(connect, 3000);
-  });
+  .catch(function(){ showWaiting(); setTimeout(connect, 3000); });
 }
 connect();
 function pollFrame() {
   if (!running) return;
   fetch('/api/viewer/frame?token=' + TOKEN + '&since=' + SEQ)
   .then(function(r){
-    if (r.status === 403) { running = false; document.getElementById('wrap').style.display = 'none'; document.getElementById('codeBox').style.display = 'block'; document.getElementById('err').textContent = "Android par app ON karo, screen apne aap aa jayegi"; setTimeout(connect, 2000); return null; }
+    if (r.status === 403) { showWaiting(); setTimeout(connect, 2000); return null; }
     var seq = parseInt(r.headers.get('X-Frame-Seq') || '0', 10);
     var type = r.headers.get('Content-Type') || '';
     if (type.indexOf('image') === 0) {
@@ -74,22 +80,12 @@ function pollFrame() {
         var old = img.src;
         img.src = URL.createObjectURL(b);
         if (old && old.indexOf('blob:') === 0) setTimeout(function(){ URL.revokeObjectURL(old); }, 500);
-        document.getElementById('status').textContent = "Live hai ✅ Screen par tap / drag karo";
       });
     }
-    return r.json().then(function(j){ SEQ = j.seq || SEQ;
-      document.getElementById('status').textContent = "Android se screen ka intezaar hai…"; });
+    return r.json().then(function(j){ SEQ = j.seq || SEQ; });
   })
   .then(function(){ if (running) setTimeout(pollFrame, 30); })
-  .catch(function(){
-    document.getElementById('status').textContent = "Connection atka hai, dobara try kar raha hoon…";
-    if (running) setTimeout(pollFrame, 1500);
-  });
-}
-function stopWith(msg) {
-  running = false;
-  document.getElementById('status').textContent = msg;
-  document.getElementById('status').style.color = '#f88';
+  .catch(function(){ if (running) setTimeout(pollFrame, 1500); });
 }
 function cmd(data) {
   data.token = TOKEN;
