@@ -11,7 +11,7 @@ const viewerHtml = fs.readFileSync(path.join(__dirname, 'public', 'viewer.html')
 
 // code -> session
 const sessions = new Map();
-const SESSION_TTL_MS = 45000; // host 45s chup rahe to session khatam
+const SESSION_TTL_MS = 120000; // host 2 minute chup rahe tabhi session khatam (flicker rokne ke liye lamba rakha)
 const MAX_FRAME_BYTES = 600 * 1024;
 
 // galat code try karne walon ko rokna: ip -> {fails, until}
@@ -23,7 +23,8 @@ function token() { return crypto.randomBytes(18).toString('hex'); }
 function cleanup() {
   const t = now();
   for (const [code, s] of sessions) {
-    if (t - s.hostSeen > SESSION_TTL_MS) sessions.delete(code);
+    if (t - s.hostSeen > SESSION_TTL_MS) { sessions.delete(code); continue; }
+    for (const [tok, seen] of s.viewers) if (t - seen > 90000) s.viewers.delete(tok);
   }
   for (const [ip, a] of attempts) {
     if (a.until && t > a.until && t - a.last > 10 * 60 * 1000) attempts.delete(ip);
@@ -82,17 +83,21 @@ const server = http.createServer(async (req, res) => {
     if (route === '/api/host/hello' && req.method === 'POST') {
       const { code } = await readJson(req);
       if (!/^\d{6}$/.test(code || '')) return sendJson(res, 400, { error: 'code 6 digit ka hona chahiye' });
-      const existing = sessions.get(code);
-      if (existing && now() - existing.hostSeen < SESSION_TTL_MS) {
-        return sendJson(res, 409, { error: 'ye code pehle se chal raha hai, app band karke dobara ON karo' });
+      let s = sessions.get(code);
+      if (s) {
+        // App dobara connect ho rahi hai (connection toota tha) — purana session hi
+        // aage badhao taaki viewer ki screen na kate. Sirf hostKey naya do.
+        s.hostKey = token();
+        s.hostSeen = now();
+      } else {
+        s = {
+          code, hostKey: token(), hostSeen: now(),
+          frame: null, frameSeq: 0, frameWaiters: [],
+          commands: [], cmdSeq: 0, cmdWaiters: [],
+          viewers: new Map(), // token -> last seen; kai viewer ek saath chal sakte hain
+        };
+        sessions.set(code, s);
       }
-      const s = {
-        code, hostKey: token(), hostSeen: now(),
-        frame: null, frameSeq: 0, frameWaiters: [],
-        commands: [], cmdSeq: 0, cmdWaiters: [],
-        viewerToken: null, viewerSeen: 0,
-      };
-      sessions.set(code, s);
       return sendJson(res, 200, { ok: true, hostKey: s.hostKey });
     }
 
@@ -105,7 +110,7 @@ const server = http.createServer(async (req, res) => {
       s.frameSeq += 1;
       s.hostSeen = now();
       wake(s.frameWaiters);
-      return sendJson(res, 200, { ok: true, seq: s.frameSeq, viewer: !!(s.viewerToken && now() - s.viewerSeen < 20000) });
+      return sendJson(res, 200, { ok: true, seq: s.frameSeq, viewer: [...s.viewers.values()].some((seen) => now() - seen < 20000) });
     }
 
     if (route === '/api/host/commands' && req.method === 'GET') {
@@ -150,16 +155,21 @@ const server = http.createServer(async (req, res) => {
       if (!s) {
         return sendJson(res, 404, { error: 'Android par app ON karo, screen apne aap aa jayegi' });
       }
-      // Ek samay par ek hi viewer — naya viewer purane ko hata deta hai
-      s.viewerToken = token();
-      s.viewerSeen = now();
-      return sendJson(res, 200, { ok: true, viewerToken: s.viewerToken, seq: s.frameSeq });
+      // Kai viewer ek saath: naya viewer purane ko nahi hatata.
+      // (Pehle hatata tha — Android + iPhone dono par page khula ho to dono
+      //  baari-baari ek dusre ko hata kar screen flicker karte the.)
+      const vt = token();
+      s.viewers.set(vt, now());
+      if (s.viewers.size > 8) { // bahut purane idle token saaf karo
+        for (const [tok, seen] of s.viewers) if (now() - seen > 30000) s.viewers.delete(tok);
+      }
+      return sendJson(res, 200, { ok: true, viewerToken: vt, seq: s.frameSeq });
     }
 
-    function viewerSession() {
-      const t = url.searchParams.get('token') || '';
+    function viewerSession(tok) {
+      const t = tok || url.searchParams.get('token') || '';
       for (const s of sessions.values()) {
-        if (s.viewerToken && s.viewerToken === t) return s;
+        if (s.viewers.has(t)) { s.viewers.set(t, now()); return s; }
       }
       return null;
     }
@@ -167,10 +177,9 @@ const server = http.createServer(async (req, res) => {
     if (route === '/api/viewer/frame' && req.method === 'GET') {
       const s = viewerSession();
       if (!s) return sendJson(res, 403, { error: 'session khatam ho gaya' });
-      s.viewerSeen = now();
       const since = parseInt(url.searchParams.get('since') || '0', 10) || 0;
       const reply = () => {
-        if (!s.frame) return sendJson(res, 200, { ok: true, seq: s.frameSeq, empty: true });
+        if (!s.frame || s.frameSeq <= since) return sendJson(res, 200, { ok: true, seq: s.frameSeq, empty: true });
         res.writeHead(200, {
           'Content-Type': 'image/jpeg',
           'Content-Length': s.frame.length,
@@ -192,12 +201,8 @@ const server = http.createServer(async (req, res) => {
 
     if (route === '/api/viewer/cmd' && req.method === 'POST') {
       const body = await readJson(req);
-      let s = null;
-      for (const sess of sessions.values()) {
-        if (sess.viewerToken && sess.viewerToken === body.token) s = sess;
-      }
+      const s = viewerSession(body.token);
       if (!s) return sendJson(res, 403, { error: 'session khatam ho gaya' });
-      s.viewerSeen = now();
       const type = body.type;
       if (!['tap', 'swipe', 'key'].includes(type)) return sendJson(res, 400, { error: 'galat command' });
       const cmd = { seq: ++s.cmdSeq, type };
