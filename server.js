@@ -71,7 +71,12 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(viewerHtml);
     }
-    if (route === '/api/health') return sendJson(res, 200, { ok: true, sessions: sessions.size });     if (route === '/download' && req.method === 'GET') {       const apk = fs.readFileSync(path.join(__dirname, 'Gajju-Control.apk'));       res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Disposition': 'attachment; filename="Gajju-Control.apk"', 'Content-Length': apk.length });       return res.end(apk);     }
+    if (route === '/api/health') return sendJson(res, 200, { ok: true, sessions: sessions.size });
+    if (route === '/download') {
+      const apk = fs.readFileSync(path.join(__dirname, 'Gajju-Control.apk'));
+      res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': apk.length, 'Content-Disposition': 'attachment; filename="Gajju-Control.apk"' });
+      return res.end(apk);
+    }
 
     // ---- Android host ----
     if (route === '/api/host/hello' && req.method === 'POST') {
@@ -130,21 +135,21 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
-    // ---- iPhone viewer ----
+    // ---- iPhone viewer (bina code: sabse latest active host se auto-connect) ----
     if (route === '/api/viewer/join' && req.method === 'POST') {
-      const a = attempts.get(ip) || { fails: 0, until: 0, last: 0 };
-      if (a.until && now() < a.until) {
-        return sendJson(res, 429, { error: 'bahut baar galat code dala, 5 minute ruk kar try karo' });
-      }
       const { code } = await readJson(req);
-      const s = /^\d{6}$/.test(code || '') ? sessions.get(code) : null;
-      if (!s || now() - s.hostSeen > SESSION_TTL_MS) {
-        a.fails += 1; a.last = now();
-        if (a.fails >= 10) { a.until = now() + 5 * 60 * 1000; a.fails = 0; }
-        attempts.set(ip, a);
-        return sendJson(res, 404, { error: 'code galat hai ya Android par Control ON nahi hai' });
+      let s = null;
+      if (/^\d{6}$/.test(code || '')) {
+        const cand = sessions.get(code);
+        if (cand && now() - cand.hostSeen <= SESSION_TTL_MS) s = cand;
+      } else {
+        for (const cand of sessions.values()) {
+          if (now() - cand.hostSeen <= SESSION_TTL_MS && (!s || cand.hostSeen > s.hostSeen)) s = cand;
+        }
       }
-      attempts.delete(ip);
+      if (!s) {
+        return sendJson(res, 404, { error: 'Android par app ON karo, screen apne aap aa jayegi' });
+      }
       // Ek samay par ek hi viewer — naya viewer purane ko hata deta hai
       s.viewerToken = token();
       s.viewerSeen = now();
@@ -161,7 +166,7 @@ const server = http.createServer(async (req, res) => {
 
     if (route === '/api/viewer/frame' && req.method === 'GET') {
       const s = viewerSession();
-      if (!s) return sendJson(res, 403, { error: 'session khatam, code dobara daalo' });
+      if (!s) return sendJson(res, 403, { error: 'session khatam ho gaya' });
       s.viewerSeen = now();
       const since = parseInt(url.searchParams.get('since') || '0', 10) || 0;
       const reply = () => {
@@ -191,7 +196,7 @@ const server = http.createServer(async (req, res) => {
       for (const sess of sessions.values()) {
         if (sess.viewerToken && sess.viewerToken === body.token) s = sess;
       }
-      if (!s) return sendJson(res, 403, { error: 'session khatam, code dobara daalo' });
+      if (!s) return sendJson(res, 403, { error: 'session khatam ho gaya' });
       s.viewerSeen = now();
       const type = body.type;
       if (!['tap', 'swipe', 'key'].includes(type)) return sendJson(res, 400, { error: 'galat command' });
