@@ -53,9 +53,11 @@
 <a id="download" href="/download">📱 Android app download karo</a>
 
 <script>
-var TOKEN = "", SEQ = 0, running = false;
+var TOKEN = "", SEQ = 0, running = false, gotFrame = false, joining = false;
 function showWaiting() {
-  running = false;
+  // Ek baar screen aa gayi to waiting message kabhi wapas nahi —
+  // reconnect chup-chaap hota hai, aakhri frame dikhta rehta hai.
+  if (gotFrame) return;
   document.getElementById('wrap').style.display = 'none';
   document.getElementById('waiting').style.display = 'flex';
   document.getElementById('title').style.display = '';
@@ -76,30 +78,65 @@ function fullScreen() {
   } catch (e) { /* iPhone Safari mein asli full screen nahi hota, screen waise hi poori badi hai */ }
 }
 function connect() {
+  if (joining) return;
+  joining = true;
   fetch('/api/viewer/join', { method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({}) })
   .then(function(r){ return r.json().then(function(j){ return { ok:r.ok, j:j }; }); })
   .then(function(x){
+    joining = false;
     if (!x.ok) { showWaiting(); setTimeout(connect, 3000); return; }
-    TOKEN = x.j.viewerToken; SEQ = 0;
+    TOKEN = x.j.viewerToken;
+    if (!gotFrame) SEQ = 0;
     showScreen();
-    running = true;
-    pollFrame();
+    if (!running) { running = true; pollFrame(); }
   })
-  .catch(function(){ showWaiting(); setTimeout(connect, 3000); });
+  .catch(function(){ joining = false; showWaiting(); setTimeout(connect, 3000); });
 }
 connect();
 function pollFrame() {
   if (!running) return;
   fetch('/api/viewer/frame?token=' + TOKEN + '&since=' + SEQ)
   .then(function(r){
-    if (r.status === 403) { showWaiting(); setTimeout(connect, 2000); return null; }
+    if (r.status === 403) {
+      // Session gaya — screen blank kiye bina chup-chaap dobara join karo
+      TOKEN = ""; connect();
+      return null;
+    }
     var seq = parseInt(r.headers.get('X-Frame-Seq') || '0', 10);
     var type = r.headers.get('Content-Type') || '';
     if (type.indexOf('image') === 0) {
       return r.blob().then(function(b){
+        if (seq <= SEQ && gotFrame) return; // purana frame dobara mat lagao
         SEQ = seq;
-        var img = document.getElementById('screen');
+        var url = URL.createObjectURL(b);
+        var pre = new Image();
+        pre.onload = function(){
+          var img = document.getElementById('screen');
+          var old = img.src;
+          img.src = url;
+          gotFrame = true;
+          showScreen();
+          if (old && old.indexOf('blob:') === 0) setTimeout(function(){ URL.revokeObjectURL(old); }, 500);
+        };
+        pre.onerror = function(){ URL.revokeObjectURL(url); };
+        pre.src = url;
+      });
+    }
+    return r.json().then(function(j){ if (j.seq) SEQ = Math.max(SEQ, j.seq); });
+  })
+  .then(function(){ if (running) setTimeout(pollFrame, TOKEN ? 30 : 1000); })
+  .catch(function(){ if (running) setTimeout(pollFrame, 1000); });
+}
+function cmd(data) {
+  if (!TOKEN) return;
+  data.token = TOKEN;
+  fetch('/api/viewer/cmd', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(data) }).catch(function(){});
+}
+function key(k) { cmd({ type:'key', action:k }); }
+
+var img = document.getElementById('screen');
         var old = img.src;
         img.src = URL.createObjectURL(b);
         if (old && old.indexOf('blob:') === 0) setTimeout(function(){ URL.revokeObjectURL(old); }, 500);
