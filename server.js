@@ -71,7 +71,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(viewerHtml);
     }
-    if (route === '/api/health') return sendJson(res, 200, { ok: true, sessions: sessions.size });
+    if (route === '/api/health') return sendJson(res, 200, { ok: true, sessions: sessions.size });     if (route === '/download' && req.method === 'GET') {       const apk = fs.readFileSync(path.join(__dirname, 'Gajju-Control.apk'));       res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Disposition': 'attachment; filename="Gajju-Control.apk"', 'Content-Length': apk.length });       return res.end(apk);     }
 
     // ---- Android host ----
     if (route === '/api/host/hello' && req.method === 'POST') {
