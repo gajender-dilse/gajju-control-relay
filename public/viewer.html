@@ -2,36 +2,47 @@
 <html lang="hi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Gajju Control</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  body { margin:0; font-family:-apple-system, Arial, sans-serif; background:#111; color:#fff;
-         min-height:100vh; display:flex; flex-direction:column; }
-  h1 { margin:0; padding:22px 16px 14px; text-align:center; font-size:38px; }
+  html, body { height:100%; }
+  body { margin:0; font-family:-apple-system, Arial, sans-serif; background:#000; color:#fff;
+         min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; }
+  h1 { margin:0; padding:22px 16px 14px; text-align:center; font-size:38px; background:#111; }
   #waiting { flex:1; display:flex; align-items:center; justify-content:center;
-             padding:24px; text-align:center; }
+             padding:24px; text-align:center; background:#111; }
   #waiting p { margin:0; font-size:28px; line-height:1.45; font-weight:600; }
   #download { display:block; margin:16px; padding:22px; text-align:center;
               font-size:24px; font-weight:700; color:#fff; text-decoration:none;
               background:#1a9e54; border-radius:18px; }
-  #wrap { display:none; flex:1; flex-direction:column; }
-  #screen { width:100%; display:block; touch-action:none; background:#000; flex:1;
-            object-fit:contain; min-height:0; }
-  #bar { display:flex; gap:10px; padding:12px; background:#1c1c1c; }
-  #bar button { flex:1; margin:0; padding:18px 0; font-size:20px; font-weight:700;
-                border:0; border-radius:14px; background:#333; color:#fff; }
+  /* Connected: poori screen, kaala background, koi extra jagah nahi */
+  #wrap { display:none; position:fixed; inset:0; z-index:10;
+          flex-direction:column; background:#000; }
+  #stage { position:relative; flex:1; min-height:0; background:#000; overflow:hidden; }
+  #screen { position:absolute; inset:0; width:100%; height:100%; display:block;
+            touch-action:none; background:#000; object-fit:contain; }
+  #fs { position:absolute; top:calc(10px + env(safe-area-inset-top)); right:10px; z-index:2;
+        padding:8px 12px; font-size:15px; font-weight:700; border:0; border-radius:999px;
+        background:rgba(0,0,0,.55); color:#fff; }
+  #bar { display:flex; gap:8px; padding:8px 10px calc(8px + env(safe-area-inset-bottom));
+         background:#000; }
+  #bar button { flex:1; margin:0; padding:12px 0; font-size:17px; font-weight:700;
+                border:0; border-radius:12px; background:#2a2a2a; color:#fff; }
 </style>
 </head>
 <body>
-<h1>🎮 Gajju Control</h1>
+<h1 id="title">🎮 Gajju Control</h1>
 
 <div id="waiting">
   <p>Android phone mein Gajju Control app kholo,<br>screen yahan apne aap aa jayegi</p>
 </div>
 
 <div id="wrap">
-  <img id="screen" alt="Android screen">
+  <div id="stage">
+    <img id="screen" alt="Android screen">
+    <button id="fs" onclick="fullScreen()">⛶ Full screen</button>
+  </div>
   <div id="bar">
     <button onclick="key('back')">◀ Back</button>
     <button onclick="key('home')">● Home</button>
@@ -47,10 +58,22 @@ function showWaiting() {
   running = false;
   document.getElementById('wrap').style.display = 'none';
   document.getElementById('waiting').style.display = 'flex';
+  document.getElementById('title').style.display = '';
+  document.getElementById('download').style.display = '';
 }
 function showScreen() {
   document.getElementById('waiting').style.display = 'none';
+  document.getElementById('title').style.display = 'none';
+  document.getElementById('download').style.display = 'none';
   document.getElementById('wrap').style.display = 'flex';
+}
+function fullScreen() {
+  var el = document.getElementById('wrap');
+  try {
+    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    var p = (el.requestFullscreen || el.webkitRequestFullscreen || function(){}).call(el);
+    if (p && p.catch) p.catch(function(){});
+  } catch (e) { /* iPhone Safari mein asli full screen nahi hota, screen waise hi poori badi hai */ }
 }
 function connect() {
   fetch('/api/viewer/join', { method:'POST', headers:{'Content-Type':'application/json'},
@@ -96,18 +119,22 @@ function key(k) { cmd({ type:'key', action:k }); }
 
 var img = document.getElementById('screen');
 var start = null;
+/* Asli dikh rahi image (object-fit:contain) ke hisaab se tap ki jagah nikalo,
+   taaki kaale kinaron ki wajah se tap galat jagah na jaye */
 function pos(e) {
   var r = img.getBoundingClientRect();
-  var t = e.touches ? e.touches[0] : e;
-  return { x:(t.clientX - r.left) / r.width, y:(t.clientY - r.top) / r.height };
+  var t = e.touches ? e.touches[0] : (e.changedTouches ? e.changedTouches[0] : e);
+  var iw = img.naturalWidth || r.width, ih = img.naturalHeight || r.height;
+  var scale = Math.min(r.width / iw, r.height / ih);
+  var w = iw * scale, h = ih * scale;
+  var left = r.left + (r.width - w) / 2, top = r.top + (r.height - h) / 2;
+  return { x:(t.clientX - left) / w, y:(t.clientY - top) / h };
 }
 img.addEventListener('touchstart', function(e){ e.preventDefault(); start = pos(e); }, {passive:false});
 img.addEventListener('touchend', function(e){
   e.preventDefault();
   if (!start) return;
-  var r = img.getBoundingClientRect();
-  var t = e.changedTouches[0];
-  var end = { x:(t.clientX - r.left) / r.width, y:(t.clientY - r.top) / r.height };
+  var end = pos(e);
   var dx = Math.abs(end.x - start.x), dy = Math.abs(end.y - start.y);
   if (dx < 0.02 && dy < 0.02) cmd({ type:'tap', x:start.x, y:start.y });
   else cmd({ type:'swipe', x1:start.x, y1:start.y, x2:end.x, y2:end.y });
