@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Gajju Control — Internet</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; font-family:-apple-system, Arial, sans-serif; background:#111; color:#fff; }
+  #codeBox { padding:24px; text-align:center; }
+  #codeBox h2 { margin:8px 0 4px; }
+  #codeBox p { color:#bbb; font-size:14px; }
+  #code { font-size:30px; text-align:center; letter-spacing:8px; width:220px; padding:10px;
+         border-radius:12px; border:2px solid #444; background:#222; color:#fff; }
+  button { font-size:17px; padding:12px 22px; border-radius:12px; border:0;
+           background:#1a9e54; color:#fff; margin-top:14px; }
+  #wrap { display:none; }
+  #screen { width:100%; display:block; touch-action:none; background:#000; min-height:200px; }
+  #bar { display:flex; gap:8px; padding:10px; background:#1c1c1c; position:sticky; bottom:0; }
+  #bar button { flex:1; margin:0; background:#333; padding:14px 0; font-size:16px; }
+  #status { text-align:center; color:#9c9; font-size:13px; padding:6px; }
+</style>
+</head>
+<body>
+<div id="codeBox">
+  <h2>🎮 Gajju Control</h2>
+  <p>Android phone ki app par dikh raha <b>6-digit code</b> daalo</p>
+  <input id="code" type="tel" inputmode="numeric" maxlength="6" placeholder="••••••">
+  <br><button onclick="connect()">Connect karo</button>
+  <p id="err" style="color:#f88"></p>
+  <p>Server so raha ho to pehli baar khulne mein 1 minute tak lag sakta hai.</p>
+</div>
+<div id="wrap">
+  <div id="status">Connect ho raha hai…</div>
+  <img id="screen" alt="Android screen">
+  <div id="bar">
+    <button onclick="key('back')">◀ Back</button>
+    <button onclick="key('home')">● Home</button>
+    <button onclick="key('recents')">■ Recent</button>
+  </div>
+</div>
+<script>
+var TOKEN = "", SEQ = 0, running = false;
+function connect() {
+  var code = document.getElementById('code').value.trim();
+  if (code.length !== 6) { document.getElementById('err').textContent = "6 digit ka code daalo"; return; }
+  document.getElementById('err').textContent = "Connect ho raha hai…";
+  fetch('/api/viewer/join', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ code: code }) })
+  .then(function(r){ return r.json().then(function(j){ return { ok:r.ok, j:j }; }); })
+  .then(function(x){
+    if (!x.ok) { document.getElementById('err').textContent = x.j.error || "Connect nahi hua"; return; }
+    TOKEN = x.j.viewerToken; SEQ = 0;
+    document.getElementById('codeBox').style.display = 'none';
+    document.getElementById('wrap').style.display = 'block';
+    running = true;
+    pollFrame();
+  })
+  .catch(function(){ document.getElementById('err').textContent = "Server se connect nahi ho raha. Thodi der ruk kar phir try karo (server jaag raha hoga)."; });
+}
+function pollFrame() {
+  if (!running) return;
+  fetch('/api/viewer/frame?token=' + TOKEN + '&since=' + SEQ)
+  .then(function(r){
+    if (r.status === 403) { stopWith("Session khatam ho gaya — page refresh karke code dobara daalo"); return null; }
+    var seq = parseInt(r.headers.get('X-Frame-Seq') || '0', 10);
+    var type = r.headers.get('Content-Type') || '';
+    if (type.indexOf('image') === 0) {
+      return r.blob().then(function(b){
+        SEQ = seq;
+        var img = document.getElementById('screen');
+        var old = img.src;
+        img.src = URL.createObjectURL(b);
+        if (old && old.indexOf('blob:') === 0) setTimeout(function(){ URL.revokeObjectURL(old); }, 500);
+        document.getElementById('status').textContent = "Live hai ✅ Screen par tap / drag karo";
+      });
+    }
+    return r.json().then(function(j){ SEQ = j.seq || SEQ;
+      document.getElementById('status').textContent = "Android se screen ka intezaar hai…"; });
+  })
+  .then(function(){ if (running) setTimeout(pollFrame, 30); })
+  .catch(function(){
+    document.getElementById('status').textContent = "Connection atka hai, dobara try kar raha hoon…";
+    if (running) setTimeout(pollFrame, 1500);
+  });
+}
+function stopWith(msg) {
+  running = false;
+  document.getElementById('status').textContent = msg;
+  document.getElementById('status').style.color = '#f88';
+}
+function cmd(data) {
+  data.token = TOKEN;
+  fetch('/api/viewer/cmd', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(data) }).catch(function(){});
+}
+function key(k) { cmd({ type:'key', action:k }); }
+
+var img = document.getElementById('screen');
+var start = null;
+function pos(e) {
+  var r = img.getBoundingClientRect();
+  var t = e.touches ? e.touches[0] : e;
+  return { x:(t.clientX - r.left) / r.width, y:(t.clientY - r.top) / r.height };
+}
+img.addEventListener('touchstart', function(e){ e.preventDefault(); start = pos(e); }, {passive:false});
+img.addEventListener('touchend', function(e){
+  e.preventDefault();
+  if (!start) return;
+  var r = img.getBoundingClientRect();
+  var t = e.changedTouches[0];
+  var end = { x:(t.clientX - r.left) / r.width, y:(t.clientY - r.top) / r.height };
+  var dx = Math.abs(end.x - start.x), dy = Math.abs(end.y - start.y);
+  if (dx < 0.02 && dy < 0.02) cmd({ type:'tap', x:start.x, y:start.y });
+  else cmd({ type:'swipe', x1:start.x, y1:start.y, x2:end.x, y2:end.y });
+  start = null;
+}, {passive:false});
+img.addEventListener('click', function(e){
+  if ('ontouchstart' in window) return;
+  var p = pos(e); cmd({ type:'tap', x:p.x, y:p.y });
+});
+</script>
+</body>
+</html>
